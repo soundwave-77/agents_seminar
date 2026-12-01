@@ -148,6 +148,17 @@ class TravelWorkflowTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_invalid_plan_uses_one_step_without_retrying_planner(self) -> None:
+        await self._assert_plan_fallback(
+            agents.ModelBehaviorError("Invalid structured planner response"),
+            "invalid_output",
+        )
+
+    async def test_empty_plan_uses_one_step_without_retrying_planner(self) -> None:
+        await self._assert_plan_fallback(
+            agents.MaxTurnsExceeded("No planner output within one turn"), "no_output"
+        )
+
+    async def _assert_plan_fallback(self, failure: Exception, reason: str) -> None:
         agent = create_plan_and_execute_agent([], "offline")
         history = [
             {"role": "user", "content": "Еду в Казань с ребёнком"},
@@ -157,7 +168,7 @@ class TravelWorkflowTests(unittest.IsolatedAsyncioTestCase):
         executor_result = "Один вариант с семейным номером"
         final_answer = "Вот семейный номер в Казани."
         stages = [
-            agents.ModelBehaviorError("Invalid structured planner response"),
+            failure,
             SimpleNamespace(final_output=executor_result),
             SimpleNamespace(final_output=final_answer),
         ]
@@ -201,6 +212,6 @@ class TravelWorkflowTests(unittest.IsolatedAsyncioTestCase):
         )
         agents.custom_span.assert_called_once_with(
             "execute_travel_plan",
-            data={"steps": [FALLBACK_STEP], "planner_fallback": "invalid_output"},
+            data={"steps": [FALLBACK_STEP], "planner_fallback": reason},
             disabled=True,
         )

@@ -93,9 +93,14 @@ class PlanAndExecuteAgent(Agent):
                     run_config=config,
                 )
                 plan = planned.final_output_as(TravelPlan, raise_if_incorrect_type=True)
-            except agents.ModelBehaviorError:
+            except (agents.ModelBehaviorError, agents.MaxTurnsExceeded) as error:
                 plan = TravelPlan(steps=[FALLBACK_STEP])
-                span_data = {**plan.model_dump(), "planner_fallback": "invalid_output"}
+                reason = (
+                    "no_output"
+                    if isinstance(error, agents.MaxTurnsExceeded)
+                    else "invalid_output"
+                )
+                span_data = {**plan.model_dump(), "planner_fallback": reason}
             else:
                 span_data = plan.model_dump()
 
