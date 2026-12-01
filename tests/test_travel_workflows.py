@@ -9,6 +9,7 @@ import agents
 from agents.run import DEFAULT_MAX_TURNS
 
 from travel_agent.patterns.plan_and_execute import (
+    FALLBACK_STEP,
     TravelPlan,
     create_plan_and_execute_agent,
 )
@@ -141,4 +142,65 @@ class TravelWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 },
                 {"request": request, "completed_steps": [train_step, hotel_step]},
             ],
+        )
+        agents.custom_span.assert_called_once_with(
+            "execute_travel_plan", data=plan.model_dump(), disabled=True
+        )
+
+    async def test_invalid_plan_uses_one_step_without_retrying_planner(self) -> None:
+        agent = create_plan_and_execute_agent([], "offline")
+        history = [
+            {"role": "user", "content": "Еду в Казань с ребёнком"},
+            {"role": "assistant", "content": "На какие даты?"},
+        ]
+        request = "С пятницы по воскресенье, подбери жильё"
+        executor_result = "Один вариант с семейным номером"
+        final_answer = "Вот семейный номер в Казани."
+        stages = [
+            agents.ModelBehaviorError("Invalid structured planner response"),
+            SimpleNamespace(final_output=executor_result),
+            SimpleNamespace(final_output=final_answer),
+        ]
+
+        with (
+            closing(
+                agents.SQLiteSession("plan-fallback", db_path=":memory:")
+            ) as session,
+            mock.patch.object(agents.Runner, "run", side_effect=stages) as runner,
+        ):
+            await session.add_items(history)
+            self.assertEqual(
+                await run_agent(agent, request, session, tracing_disabled=True),
+                final_answer,
+            )
+            self.assertEqual(
+                await session.get_items(),
+                [
+                    *history,
+                    {"role": "user", "content": request},
+                    {"role": "assistant", "content": final_answer},
+                ],
+            )
+
+        calls = runner.await_args_list
+        self.assertEqual(
+            [call.args[0] for call in calls],
+            [agent.planner, agent.executor, agent.composer],
+        )
+        self.assertTrue(all(call.args[1][:-1] == history for call in calls))
+        self.assertEqual(
+            json.loads(calls[1].args[1][-1]["content"]),
+            {"request": request, "step": FALLBACK_STEP, "completed_steps": []},
+        )
+        self.assertEqual(
+            json.loads(calls[2].args[1][-1]["content"]),
+            {
+                "request": request,
+                "completed_steps": [{"step": FALLBACK_STEP, "result": executor_result}],
+            },
+        )
+        agents.custom_span.assert_called_once_with(
+            "execute_travel_plan",
+            data={"steps": [FALLBACK_STEP], "planner_fallback": "invalid_output"},
+            disabled=True,
         )

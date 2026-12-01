@@ -37,6 +37,11 @@ COMPOSER_INSTRUCTIONS = """\
 """
 
 MAX_EXECUTOR_TURNS = 4
+FALLBACK_STEP = (
+    "Выполни исходный запрос с учётом условий диалога. При достаточных данных "
+    "проверь нужные сведения инструментами. Если существенных условий не хватает, "
+    "подготовь конкретный уточняющий вопрос."
+)
 
 
 class TravelPlan(BaseModel):
@@ -80,18 +85,24 @@ class PlanAndExecuteAgent(Agent):
         with agents.trace(
             self.name, group_id=session.session_id, disabled=tracing_disabled
         ):
-            planned = await agents.Runner.run(
-                self.planner,
-                [*history, user_message],
-                max_turns=1,
-                run_config=config,
-            )
-            plan = planned.final_output_as(TravelPlan, raise_if_incorrect_type=True)
+            try:
+                planned = await agents.Runner.run(
+                    self.planner,
+                    [*history, user_message],
+                    max_turns=1,
+                    run_config=config,
+                )
+                plan = planned.final_output_as(TravelPlan, raise_if_incorrect_type=True)
+            except agents.ModelBehaviorError:
+                plan = TravelPlan(steps=[FALLBACK_STEP])
+                span_data = {**plan.model_dump(), "planner_fallback": "invalid_output"}
+            else:
+                span_data = plan.model_dump()
 
             completed_steps: list[dict[str, str]] = []
             with agents.custom_span(
                 "execute_travel_plan",
-                data=plan.model_dump(),
+                data=span_data,
                 disabled=tracing_disabled,
             ):
                 for step in plan.steps:
