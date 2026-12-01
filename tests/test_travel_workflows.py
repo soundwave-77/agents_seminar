@@ -96,6 +96,7 @@ class TravelWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_plan_executes_in_order_and_passes_results_to_composer(self) -> None:
         agent = create_plan_and_execute_agent([], "offline")
+        self.assertIn("JSON", agent.planner.instructions)
         request = "Подбери поезд и жильё в Казани"
         plan = TravelPlan(
             steps=["Найди поезд", "Подбери жильё с учётом времени прибытия"]
