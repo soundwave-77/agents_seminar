@@ -81,9 +81,10 @@ class DialogueGenerationTests(unittest.TestCase):
             loop = runner.get_loop()
             all_started = asyncio.Event()
 
-            async def respond(agent, input, *, session, max_turns, run_config):
+            async def respond(agent, input, *, session, context, max_turns, run_config):
                 self.assertIs(agent, assistant)
                 self.assertEqual(max_turns, DEFAULT_MAX_TURNS)
+                self.assertEqual(context["max_turns"], max_turns)
                 self.assertEqual(run_config.group_id, session.session_id)
                 self.assertEqual(session.db_path, ":memory:")
                 history = await session.get_items()
