@@ -1,3 +1,4 @@
+import json
 import logging
 
 import langfuse
@@ -77,6 +78,12 @@ def main() -> None:
             width="stretch",
         )
         st.dataframe(scores, width="stretch")
+        st.download_button(
+            "Скачать оценки и обоснования (JSON)",
+            data=json.dumps(result, ensure_ascii=False, indent=2),
+            file_name="evaluation_results.json",
+            mime="application/json",
+        )
         for dialogue_id, judge_reasons in reasons.items():
             with st.expander(f"Обоснования — {dialogue_id}"):
                 for judge_name, reason in judge_reasons.items():

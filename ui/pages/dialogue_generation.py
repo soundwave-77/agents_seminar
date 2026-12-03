@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import pathlib
 import uuid
 from asyncio import Task
 from typing import Any
@@ -183,15 +184,22 @@ def main() -> None:
         "CSV с колонками job_id и job_text",
         type="csv",
     )
-    if uploaded is not None:
+    use_bundled = st.checkbox("Использовать 10 сценариев из data/travel_jtbd_10.csv")
+    source = (
+        pathlib.Path(__file__).resolve().parents[2] / "data" / "travel_jtbd_10.csv"
+        if use_bundled
+        else uploaded
+    )
+    if source is not None:
         if "dialogue_dataset_input" not in st.session_state:
             st.session_state.dialogue_dataset_input = coolname.generate_slug(2)
         dataset_name = st.text_input(
             "Название датасета в Langfuse",
             key="dialogue_dataset_input",
         ).strip()
+        resume = st.checkbox("Пропустить уже сохранённые сценарии (job_id)", value=True)
         if st.button("Сгенерировать диалоги", disabled=not dataset_name):
-            jobs = pd.read_csv(uploaded, dtype=str, keep_default_na=False)
+            jobs = pd.read_csv(source, dtype=str, keep_default_na=False)
             if not {"job_id", "job_text"}.issubset(jobs.columns):
                 st.error("В CSV нужны колонки job_id и job_text.")
                 return
@@ -199,6 +207,23 @@ def main() -> None:
                 st.error("В CSV нужны строки с JTBD.")
                 return
             try:
+                if resume:
+                    try:
+                        existing = langfuse.get_client().get_dataset(dataset_name).items
+                    except Exception as error:
+                        if getattr(error, "status_code", None) != 404:
+                            raise
+                        existing = []
+                    done = {
+                        item.metadata.get("job_id")
+                        for item in existing
+                        if item.status == "ACTIVE" and item.metadata
+                    }
+                    jobs = jobs[~jobs["job_id"].isin(done)]
+                    if jobs.empty:
+                        st.info("Все сценарии уже сохранены в этом датасете.")
+                        return
+                    st.caption(f"Осталось сценариев для генерации: {len(jobs)}")
                 with st.spinner("Генерируем и сохраняем диалоги в Langfuse…"):
                     generate_dialogues(
                         jobs.to_dict("records"),
