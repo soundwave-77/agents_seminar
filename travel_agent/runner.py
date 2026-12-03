@@ -1,6 +1,20 @@
+from typing import Protocol, runtime_checkable
+
 import agents
 from agents import Agent, Session
 from agents.run import DEFAULT_MAX_TURNS
+
+
+@runtime_checkable
+class _MultiStageAgent(Protocol):
+    async def run_turn(
+        self,
+        message: str,
+        session: Session,
+        *,
+        max_turns: int | None,
+        tracing_disabled: bool,
+    ) -> str: ...
 
 
 async def run_agent(
@@ -12,6 +26,13 @@ async def run_agent(
     tracing_disabled: bool = False,
 ) -> str:
     """Run one user turn with the given agent and dialogue session."""
+    if isinstance(agent, _MultiStageAgent):
+        return await agent.run_turn(
+            message,
+            session,
+            max_turns=max_turns,
+            tracing_disabled=tracing_disabled,
+        )
     result = await agents.Runner.run(
         agent,
         message,
