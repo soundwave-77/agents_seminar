@@ -16,6 +16,7 @@ async def run_agent(
         agent,
         message,
         session=session,
+        context={"max_turns": max_turns},
         max_turns=max_turns,
         run_config=agents.RunConfig(
             tracing_disabled=tracing_disabled,
