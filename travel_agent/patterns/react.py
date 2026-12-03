@@ -1,3 +1,4 @@
+import os
 import pathlib
 
 import agents
@@ -17,6 +18,8 @@ def create_react_agent(
 
     instructions_path = pathlib.Path(__file__).parent / "instructions" / "react.md"
     instructions = instructions_path.read_text(encoding="utf-8")
+    reasoning_effort = os.environ.get("AGENT_REASONING_EFFORT", "medium")
+    max_tokens = os.environ.get("AGENT_MAX_TOKENS")
 
     return Agent(
         name="react_travel_agent",
@@ -25,7 +28,8 @@ def create_react_agent(
         model_settings=agents.ModelSettings(
             top_p=1,
             temperature=0,
-            reasoning=openai.types.shared.Reasoning(effort="medium"),
+            reasoning=openai.types.shared.Reasoning(effort=reasoning_effort),
+            max_tokens=int(max_tokens) if max_tokens else None,
         ),
         mcp_servers=servers,
         tools=[tools.get_current_date],

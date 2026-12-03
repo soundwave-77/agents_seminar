@@ -96,6 +96,29 @@ make run
 
 Подключения MCP приложение открывает автоматически. После ошибки соединения из-за простоя перезапустите приложение. Если генерация постоянно повторяет одну ошибку, остановите её и проверьте логи: число повторных попыток не ограничено.
 
+### Прогон через X5
+
+Учебный LiteLLM вернул HTTP 402. Для отдельного прогона через X5 задайте параметры в локальном `.env` и подставьте свой ключ X5.
+
+```dotenv
+OPENAI_BASE_URL=https://api-copilot.x5.ru/v1/
+OPENAI_API_KEY=<ваш_ключ_X5>
+AGENT_MODEL=x5-airun-small
+SYNTHETIC_USER_MODEL=x5-airun-medium
+JUDGE_MODEL=x5-airun-medium
+AGENT_REASONING_EFFORT=none
+AGENT_MAX_TOKENS=4096
+```
+
+Запустите приложение через `make run`. Если Python на macOS не видит доверенный сертификат X5, запустите Streamlit с системным хранилищем сертификатов.
+
+```bash
+uv run --env-file .env python -c \
+  'import truststore; truststore.inject_into_ssl(); from streamlit.web.cli import main; raise SystemExit(main())' run app.py
+```
+
+С `reasoning_effort=medium` шлюз X5 обрывал длинные ответы помощника. Для X5 включён быстрый режим Airun. Симулятор и судьи используют `x5-airun-medium` вместо GPT-6 Luna. При сравнении со штатным прогоном нужно учитывать изменения шлюза, моделей и настроек.
+
 ## Проверки
 
 | Команда | Действие |
