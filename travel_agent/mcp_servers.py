@@ -23,6 +23,9 @@ def create_fli_server() -> MCPServerStdio:
         name="fli",
         params={
             "command": "fli-mcp",
+            # Unbounded flight results can fill the model context in one search.
+            # Keep complete records for the first five results in the chosen order.
+            "env": {"FLI_MCP_MAX_RESULTS": "5"},
         },
         cache_tools_list=True,
         client_session_timeout_seconds=60,

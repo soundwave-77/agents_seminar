@@ -2,21 +2,82 @@ import asyncio
 import contextlib
 import io
 import os
+import pathlib
+import tempfile
 import types
 import unittest
 import unittest.mock
 
+import httpx
+import openai
 import tenacity
+from agents import ModelBehaviorError
 from agents.run import DEFAULT_MAX_TURNS
 
+from evaluation import generation_store
 from ui.pages import dialogue_generation
 
 
 class DialogueGenerationTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(
+            unittest.mock.patch.object(
+                dialogue_generation.tracing, "setup_tracing", return_value=True
+            )
+        )
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(
+            unittest.mock.patch.object(
+                generation_store, "CACHE_DIR", pathlib.Path(directory)
+            )
+        )
+
+    def test_invalid_model_output_is_not_retried(self):
+        operation = unittest.mock.Mock(side_effect=ModelBehaviorError("Invalid JSON"))
+        wrapped = dialogue_generation.RETRY_REQUEST(operation)
+        wrapped.retry.wait = tenacity.wait_none()
+
+        with self.assertRaises(ModelBehaviorError):
+            wrapped()
+
+        self.assertEqual(operation.call_count, 1)
+
+    def test_transport_failures_have_a_finite_retry_limit(self):
+        operation = unittest.mock.Mock(side_effect=TimeoutError("Temporary failure"))
+        wrapped = dialogue_generation.RETRY_REQUEST(operation)
+        wrapped.retry.wait = tenacity.wait_none()
+
+        with self.assertRaisesRegex(TimeoutError, "Temporary failure"):
+            wrapped()
+
+        self.assertEqual(operation.call_count, 2)
+
+    def test_bad_request_is_not_retried(self):
+        error = openai.BadRequestError(
+            "Invalid request parameter",
+            response=httpx.Response(
+                400, request=httpx.Request("POST", "https://example.test")
+            ),
+            body=None,
+        )
+        operation = unittest.mock.Mock(side_effect=error)
+        wrapped = dialogue_generation.RETRY_REQUEST(operation)
+        wrapped.retry.wait = tenacity.wait_none()
+        with self.assertRaises(openai.BadRequestError):
+            wrapped()
+        self.assertEqual(operation.call_count, 1)
+
+    def test_cancelled_request_is_not_retried(self):
+        operation = unittest.mock.AsyncMock(side_effect=asyncio.CancelledError())
+        wrapped = dialogue_generation.RETRY_REQUEST(operation)
+        wrapped.retry.wait = tenacity.wait_none()
+        with asyncio.Runner() as loop, self.assertRaises(asyncio.CancelledError):
+            loop.run(wrapped())
+        self.assertEqual(operation.await_count, 1)
+
     def test_all_30_dialogues_overlap_and_keep_separate_histories(self) -> None:
         jobs = [f"scenario-{index:02d}" for index in range(30)]
         sessions = {}
-        failed = set()
         assistant = object()
         saved = []
         observations = {}
@@ -31,6 +92,7 @@ class DialogueGenerationTests(unittest.TestCase):
         ui.text_input.return_value = "  dialogues/test-dataset  "
         ui.session_state.tracing_enabled = True
         client = unittest.mock.Mock()
+        client.get_dataset.return_value = types.SimpleNamespace(items=[])
 
         def start_observation(**kwargs):
             session_id = kwargs["metadata"]["session_id"]
@@ -92,14 +154,6 @@ class DialogueGenerationTests(unittest.TestCase):
                 if len(sessions) == len(jobs):
                     all_started.set()
                 await asyncio.wait_for(all_started.wait(), timeout=5)
-                if input == jobs[0] and input not in failed:
-                    failed.add(input)
-                    await session.add_items(
-                        [
-                            {"role": "user", "content": "failed attempt"},
-                        ]
-                    )
-                    raise RuntimeError("Temporary model failure")
                 await session.add_items(
                     [
                         {"role": "user", "content": input},
@@ -193,7 +247,6 @@ class DialogueGenerationTests(unittest.TestCase):
         client.flush.assert_called_once()
         self.assertEqual(len(save_retried), 1)
         self.assertEqual(ui.session_state.dialogue_dataset_count, 30)
-        self.assertEqual(failed, {jobs[0]})
         for result in saved:
             job = result["metadata"]["job_text"]
             observation = observations[result["metadata"]["session_id"]]
@@ -207,6 +260,7 @@ class DialogueGenerationTests(unittest.TestCase):
                     "job_id": f"{jobs.index(job):03d}",
                     "job_text": job,
                     "session_id": sessions[job].session_id,
+                    "agent_name": "Multi-agent",
                 },
             )
             self.assertEqual(len(result["input"]), 20)
@@ -221,6 +275,7 @@ class DialogueGenerationTests(unittest.TestCase):
         ui.session_state.__contains__.return_value = True
         ui.session_state.tracing_enabled = True
         client = unittest.mock.Mock()
+        client.get_dataset.return_value = types.SimpleNamespace(items=[])
         client.async_api.dataset_items.create = unittest.mock.AsyncMock()
         client.start_as_current_observation = unittest.mock.Mock(
             return_value=contextlib.nullcontext(
@@ -244,8 +299,19 @@ class DialogueGenerationTests(unittest.TestCase):
             ],
         )
 
+        cancelled = []
+
+        @dialogue_generation.RETRY_REQUEST
+        async def unfinished_conversation():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.append(True)
+
         def simulate(*, on_simulation_complete, **kwargs):
             on_simulation_complete(completed, 0)
+            runner.get_loop().create_task(unfinished_conversation())
+            runner.get_loop().run_until_complete(asyncio.sleep(0))
             raise RuntimeError("Generation failed after one conversation")
 
         simulator = unittest.mock.Mock()
@@ -253,6 +319,14 @@ class DialogueGenerationTests(unittest.TestCase):
 
         with (
             asyncio.Runner() as runner,
+            unittest.mock.patch.dict(
+                os.environ,
+                {
+                    "SYNTHETIC_USER_MODEL": "test-user",
+                    "OPENAI_API_KEY": "test-key",
+                    "OPENAI_BASE_URL": "https://example.test/v1",
+                },
+            ),
             unittest.mock.patch.object(dialogue_generation, "st", ui),
             unittest.mock.patch.object(dialogue_generation.agent_session, "initialize"),
             unittest.mock.patch.object(
@@ -266,8 +340,8 @@ class DialogueGenerationTests(unittest.TestCase):
                 return_value=client,
             ),
             unittest.mock.patch.object(
-                dialogue_generation.deepeval.simulator,
-                "ConversationSimulator",
+                dialogue_generation,
+                "IsolatedConversationSimulator",
                 return_value=simulator,
             ),
             unittest.mock.patch.object(
@@ -295,6 +369,7 @@ class DialogueGenerationTests(unittest.TestCase):
                 "job_id": "1",
                 "job_text": "First",
                 "session_id": "completed",
+                "agent_name": "ReAct",
             },
             source_trace_id="trace-completed",
             source_observation_id="observation-completed",
@@ -302,6 +377,7 @@ class DialogueGenerationTests(unittest.TestCase):
         client.start_as_current_observation.assert_called_once()
         client.flush.assert_called_once()
         self.assertEqual(ui.session_state.dialogue_dataset_count, 1)
+        self.assertEqual(cancelled, [True])
 
 
 if __name__ == "__main__":

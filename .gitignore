@@ -20,3 +20,5 @@ wheels/
 .deepeval/
 .ruff_cache/
 .pytest_cache/
+.generation_cache/
+.runtime/
