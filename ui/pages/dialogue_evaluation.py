@@ -1,3 +1,4 @@
+import json
 import logging
 
 import langfuse
@@ -58,6 +59,12 @@ def main() -> None:
         if result.get("score_scale") != "0-1":
             st.info("Сохранены оценки по прежней шкале. Оцените диалоги заново.")
             return
+        st.download_button(
+            "Скачать оценки и обоснования (JSON)",
+            data=json.dumps(result, ensure_ascii=False, indent=2),
+            file_name="dialogue_evaluation.json",
+            mime="application/json",
+        )
         scores = pd.DataFrame(result["scores"]).set_index("id")
         reasons = scores.pop("reasons")
         summary = scores.agg(["mean", "count"]).T
