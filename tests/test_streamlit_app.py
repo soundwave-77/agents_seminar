@@ -7,9 +7,11 @@ import unittest.mock
 
 import agents
 import agents.mcp
+import mcp.types
 import openai.types.responses
 import streamlit.testing.v1
 from agents import ModelResponse
+from agents.testing import ScriptedModel, assistant_message, function_call
 
 from travel_agent import tracing
 from travel_agent.patterns import plan_and_execute, react, reflection
@@ -256,6 +258,83 @@ class StreamlitChatTests(unittest.TestCase):
             )
             with asyncio.Runner() as runner:
                 runner.run(model._client.close())
+
+    def test_reflection_reviews_once_and_keeps_only_final_answers(self) -> None:
+        self.create_agent.side_effect = self.create_agent_function
+        model = ScriptedModel(
+            [
+                [assistant_message("30 евро.")],
+                [assistant_message("Укажи число пассажиров.")],
+                [assistant_message("30 евро на двоих.")],
+                [assistant_message("15 евро на человека.")],
+                [assistant_message("OK")],
+            ]
+        )
+        self.manager.active_servers = []
+        with unittest.mock.patch.object(
+            agents.OpenAIProvider, "get_model", return_value=model
+        ):
+            self.application.run()
+            self.application.selectbox[0].select("Reflection").run()
+            self.application.chat_input[0].set_value("Сколько на двоих?").run()
+            self.application.chat_input[0].set_value("А на одного?").run()
+
+        self.assertIn("30 евро.", str(model.calls[1].input))
+        self.assertIn("Укажи число пассажиров.", str(model.calls[2].input))
+        self.assertIn("30 евро на двоих.", str(model.calls[3].input))
+        self.assertNotIn("Укажи число пассажиров.", str(model.calls[3].input))
+        messages = self.application.session_state["messages"]
+        self.assertEqual(messages[1]["content"], "30 евро на двоих.")
+        self.assertEqual(messages[3]["content"], "15 евро на человека.")
+        self.assertEqual(len(model.calls), 5)
+
+    def test_multi_agent_passes_search_results_back_to_coordinator(self) -> None:
+        self.create_agent.side_effect = self.create_agent_function
+        weather = agents.mcp.MCPServerStdio(
+            name="weather", params={"command": "unused"}
+        )
+        weather.list_tools = unittest.mock.AsyncMock(
+            return_value=[
+                mcp.types.Tool(
+                    name="forecast", inputSchema={"type": "object", "properties": {}}
+                )
+            ]
+        )
+        weather.call_tool = unittest.mock.AsyncMock(
+            return_value=mcp.types.CallToolResult(
+                content=[mcp.types.TextContent(type="text", text="18 C")]
+            )
+        )
+        self.manager.active_servers = [weather]
+        model = ScriptedModel(
+            [
+                [
+                    function_call(
+                        "ask_weather", {"input": "Лиссабон завтра"}, call_id="ask"
+                    )
+                ],
+                [function_call("forecast", {}, call_id="forecast")],
+                [assistant_message("Прогноз: 18 °C.")],
+                [assistant_message("Завтра в Лиссабоне 18 °C.")],
+            ]
+        )
+        with unittest.mock.patch.object(
+            agents.OpenAIProvider, "get_model", return_value=model
+        ):
+            self.application.run()
+            self.application.selectbox[0].select("Multi-agent").run()
+            self.application.chat_input[0].set_value(
+                "Какая погода завтра в Лиссабоне?"
+            ).run()
+
+        weather.call_tool.assert_awaited_once()
+        self.assertIn("Лиссабон завтра", str(model.calls[1].input))
+        self.assertIn("18 C", str(model.calls[2].input))
+        self.assertIn("Прогноз: 18 °C.", str(model.calls[3].input))
+        self.assertEqual(
+            self.application.session_state["messages"][-1]["content"],
+            "Завтра в Лиссабоне 18 °C.",
+        )
 
     def test_failed_request_allows_another_message(self) -> None:
         self.model.get_response.side_effect = [
