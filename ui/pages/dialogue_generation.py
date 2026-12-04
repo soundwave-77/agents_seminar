@@ -22,9 +22,15 @@ from ui import agent_session
 
 logger = logging.getLogger(__name__)
 
+def _can_retry(error: BaseException) -> bool:
+    return not isinstance(error, NotImplementedError) and getattr(
+        error, "status_code", None
+    ) not in {400, 401, 402, 403, 404}
+
+
 RETRY_REQUEST = tenacity.retry(
-    stop=tenacity.stop_never,
-    retry=tenacity.retry_if_not_exception_type(NotImplementedError),
+    stop=tenacity.stop_after_attempt(3),
+    retry=tenacity.retry_if_exception(_can_retry),
     wait=tenacity.wait_exponential_jitter(multiplier=2, max=60),
     before_sleep=tenacity.before_sleep_log(
         logger,

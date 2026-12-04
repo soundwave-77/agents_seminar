@@ -1,8 +1,15 @@
+import asyncio
+
 import streamlit as st
 
 
 def main() -> None:
     """Run the selected application page."""
+    # MCP transports and HTTP clients must stay on the same loop across reruns.
+    if "event_loop" not in st.session_state:
+        st.session_state.event_loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(st.session_state.event_loop)
+
     page = st.navigation(
         [
             st.Page("ui/pages/chat.py", title="Чат", default=True),
