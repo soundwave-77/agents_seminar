@@ -23,6 +23,7 @@ class DialogueGenerationTests(unittest.TestCase):
         save_retried = set()
         other_saved = asyncio.Event()
         ui = unittest.mock.MagicMock()
+        ui.checkbox.return_value = False
         ui.file_uploader.return_value = io.StringIO(
             "job_id,job_text\n"
             + "\n".join(f"{index:03d},{job}" for index, job in enumerate(jobs))
@@ -218,6 +219,7 @@ class DialogueGenerationTests(unittest.TestCase):
 
     def test_completed_dialogue_is_saved_even_if_generation_later_fails(self):
         ui = unittest.mock.MagicMock()
+        ui.checkbox.return_value = False
         ui.session_state.__contains__.return_value = True
         ui.session_state.tracing_enabled = True
         client = unittest.mock.Mock()
