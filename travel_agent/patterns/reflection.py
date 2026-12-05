@@ -32,7 +32,11 @@ class ReflectionAgent(WorkflowAgent):
                 config,
                 max_turns,
             )
-            if not review.final_output.issues:
+            raw = str(review.final_output).strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+            checked = Review.model_validate_json(raw)
+            if not checked.issues:
                 break
             draft = await run_stage(
                 self.author,
@@ -42,7 +46,7 @@ class ReflectionAgent(WorkflowAgent):
                         "role": "user",
                         "content": "Исправь черновик по замечаниям критика. "
                         "Верни только полный ответ пользователю:\n"
-                        + review.final_output.model_dump_json(),
+                        + checked.model_dump_json(),
                     }
                 ],
                 config,
@@ -58,13 +62,13 @@ def create_reflection_agent(servers: list[MCPServer], model_name: str) -> Agent:
         name="reflection_critic",
         tools=[],
         mcp_servers=[],
-        output_type=Review,
-        instructions=base.instructions + "\nТы независимый критик черновика. "
+        output_type=None,
+        instructions="Ты независимый критик черновика. "
         "Сопоставь его с последним запросом, всей историей и результатами инструментов. "
         "Проверь бюджет, даты, полноту, ссылки, отсутствие выдуманных фактов. "
         "Не требуй поиска, если сначала нужно уточнить недостающие условия. "
         "Верни только JSON с полем issues: конкретные исправления; если существенных проблем нет, "
-        "верни пустой список. Не добавляй замечания ради замечаний.",
+        'верни объект {"issues": []}. issues всегда массив строк. Не добавляй замечания ради замечаний.',
     )
     return ReflectionAgent(
         name="reflection_travel_agent",
