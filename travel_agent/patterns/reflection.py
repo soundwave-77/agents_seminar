@@ -3,7 +3,7 @@ import json
 from agents import Agent, RunConfig, Runner, Session
 from agents.mcp import MCPServer
 
-from travel_agent.patterns.bounded import bound_tool_items, run_tool_phase
+from travel_agent.patterns.bounded import run_tool_phase
 from travel_agent.patterns.react import create_react_agent
 
 AGENT_NAME = "reflection_travel_agent"
@@ -46,11 +46,11 @@ async def run_reflection(
         ),
     )
     for _ in range(MAX_REFLECTION_ROUNDS):
-        evidence = bound_tool_items([
+        evidence = [
             item
             for item in draft.to_input_list()
             if item.get("type") == "function_call_output"
-        ])
+        ]
         review = await Runner.run(
             critic,
             json.dumps(

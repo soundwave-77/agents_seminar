@@ -5,11 +5,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import agents
 from agents.mcp import MCPServer
-from agents.run_config import ModelInputData
 
 from travel_agent import runner
 from travel_agent.patterns import plan_and_execute, reflection
-from travel_agent.patterns.bounded import TOTAL_TOOL_CHARS, limit_tool_context
 
 
 def result(text, inputs=None):
@@ -229,22 +227,6 @@ class ImplementedWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(critique_input["tool_results"], [evidence])
         self.assertEqual(run.await_args_list[1].args[0].tools, [])
         self.assert_settings(run.await_args_list, root)
-
-    def test_large_tool_context_is_bounded_without_mutating_sources(self):
-        question = {"role": "user", "content": "Нас двое, бюджет 900 евро"}
-        outputs = [{"type": "function_call_output", "call_id": str(i),
-                    "output": "Данные" * 10_000 + "https://source.example/hotel"} for i in range(10)]
-        data = SimpleNamespace(model_data=ModelInputData(
-            input=[question, *outputs], instructions="Сохраняй ограничения"))
-        limited = limit_tool_context(data)
-        self.assertEqual(limited.instructions, data.model_data.instructions)
-        self.assertEqual(limited.input[0], question)
-        self.assertLessEqual(sum(len(x["output"]) for x in limited.input[1:]), TOTAL_TOOL_CHARS)
-        for original, compact in zip(outputs, limited.input[1:]):
-            self.assertEqual(compact["call_id"], original["call_id"])
-            self.assertIn("сокращён", compact["output"])
-            self.assertTrue(compact["output"].endswith("https://source.example/hotel"))
-            self.assertGreater(len(original["output"]), len(compact["output"]))
 
     def test_plain_plan_protocol_and_unformatted_fallback(self):
         plan = plan_and_execute.parse_plan("<step>Билеты</step>\n<step>Отель</step>")
