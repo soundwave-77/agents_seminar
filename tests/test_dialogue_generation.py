@@ -13,6 +13,23 @@ from ui.pages import dialogue_generation
 
 
 class DialogueGenerationTests(unittest.TestCase):
+    def test_payment_error_does_not_repeat_model_calls(self) -> None:
+        class PaymentError(RuntimeError):
+            status_code = 402
+
+        operation = unittest.mock.Mock(side_effect=PaymentError("quota"))
+        with self.assertRaises(PaymentError):
+            dialogue_generation.RETRY_REQUEST(operation)()
+        self.assertEqual(operation.call_count, 1)
+
+    def test_transient_errors_have_a_retry_limit(self) -> None:
+        operation = unittest.mock.Mock(side_effect=RuntimeError("temporary"))
+        wrapped = dialogue_generation.RETRY_REQUEST(operation)
+        wrapped.retry.wait = tenacity.wait_none()
+        with self.assertRaises(tenacity.RetryError):
+            wrapped()
+        self.assertEqual(operation.call_count, 3)
+
     def test_all_30_dialogues_overlap_and_keep_separate_histories(self) -> None:
         jobs = [f"scenario-{index:02d}" for index in range(30)]
         sessions = {}
