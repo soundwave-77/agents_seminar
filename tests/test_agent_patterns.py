@@ -3,9 +3,61 @@ import os
 import unittest
 import unittest.mock
 import warnings
+from contextlib import closing
 
 import agents
 from agents.mcp import MCPServer
+
+from travel_agent import runner
+from travel_agent.patterns.reflection import NO_ISSUES, ReflectionAgent
+
+
+class ReflectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_final_answer_is_saved_after_at_most_one_revision(self) -> None:
+        for feedback in (NO_ISSUES, "Укажи дату из результата инструмента."):
+            with self.subTest(feedback=feedback):
+                author = ReflectionAgent(
+                    name="author", critic=agents.Agent(name="critic")
+                )
+                message = {"role": "user", "content": "На какую дату выбрать билет?"}
+                draft = unittest.mock.Mock(
+                    final_output="Черновик",
+                    **{"to_input_list.return_value": [message, {"role": "tool"}]},
+                )
+                review = unittest.mock.Mock(final_output=feedback)
+                revision = unittest.mock.Mock(final_output="Исправленный ответ")
+                with (
+                    closing(agents.SQLiteSession("reflection-test")) as session,
+                    unittest.mock.patch.object(
+                        agents.Runner,
+                        "run",
+                        side_effect=[draft, review, revision],
+                    ) as run,
+                ):
+                    answer = await runner.run_agent(
+                        author,
+                        message["content"],
+                        session,
+                        tracing_disabled=True,
+                    )
+                    history = await session.get_items()
+
+                needs_revision = feedback != NO_ISSUES
+                self.assertEqual(run.await_count, 3 if needs_revision else 2)
+                self.assertEqual(
+                    run.await_args_list[1].args, (author.critic, draft.to_input_list())
+                )
+                if needs_revision:
+                    self.assertIn(
+                        message["content"],
+                        run.await_args_list[2].args[1][-1]["content"],
+                    )
+                self.assertEqual(
+                    answer, "Исправленный ответ" if needs_revision else "Черновик"
+                )
+                self.assertEqual(
+                    history, [message, {"role": "assistant", "content": answer}]
+                )
 
 
 class AgentPatternTests(unittest.TestCase):
